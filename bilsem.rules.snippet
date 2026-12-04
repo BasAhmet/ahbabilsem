@@ -1,0 +1,122 @@
+// ============================================================================
+// BİLSEM HAZIRLIK - Firestore kuralları (EKLENECEK PARÇA)
+//
+// Bu dosyayı olduğu gibi deploy ETME. Firebase Console → Firestore Database → Rules
+// ekranında, MEVCUT kuralların içindeki şu bloğun İÇİNE yapıştır:
+//
+//     match /databases/{database}/documents {
+//         ... diğer uygulamanın mevcut kuralları (SİLME) ...
+//
+//         >>> BU DOSYANIN "BAŞLANGIÇ" ile "BİTİŞ" arasındaki kısmı buraya <<<
+//     }
+//
+// Fonksiyon adları "b" ile başlar ve koleksiyonlar "bilsem_" önekidir; bu yüzden
+// diğer uygulamanın fonksiyon/koleksiyonlarıyla çakışmaz.
+// ============================================================================
+
+// ------------------------------- BAŞLANGIÇ ----------------------------------
+
+function bSignedIn() {
+  return request.auth != null;
+}
+
+function bProfilePath() {
+  return /databases/$(database)/documents/bilsem_users/$(request.auth.uid);
+}
+
+// Giriş yapmış VE bilsem_users altında profili olan kullanıcı
+function bHasProfile() {
+  return bSignedIn() && exists(bProfilePath());
+}
+
+function bIsAdmin() {
+  return bHasProfile() && get(bProfilePath()).data.role == 'admin';
+}
+
+function bIsOwner(uid) {
+  return bSignedIn() && request.auth.uid == uid;
+}
+
+// ---------- bilsem_users ----------
+match /bilsem_users/{uid} {
+  allow read: if bIsOwner(uid) || bIsAdmin();
+
+  // Kendi profilini oluştururken rol zorunlu olarak "user" olur.
+  allow create: if bIsOwner(uid)
+    && request.resource.data.role == 'user'
+    && request.resource.data.keys().hasOnly(
+         ['parentEmail', 'studentName', 'grade', 'role', 'createdAt'])
+    && request.resource.data.studentName is string
+    && request.resource.data.studentName.size() > 0
+    && request.resource.data.studentName.size() <= 60
+    && request.resource.data.grade is int
+    && request.resource.data.grade >= 1
+    && request.resource.data.grade <= 12;
+
+  // Kullanıcı role alanını değiştiremez. Admin herkesin profilini güncelleyebilir.
+  allow update: if (bIsOwner(uid)
+      && request.resource.data.role == resource.data.role
+      && request.resource.data.createdAt == resource.data.createdAt)
+    || bIsAdmin();
+
+  allow delete: if bIsAdmin();
+}
+
+// ---------- bilsem_userStats (özet istatistik) ----------
+match /bilsem_userStats/{uid} {
+  allow read: if (bIsOwner(uid) && bHasProfile()) || bIsAdmin();
+  allow create, update: if bIsOwner(uid) && bHasProfile();
+  allow delete: if bIsAdmin();
+}
+
+// ---------- bilsem_categories ----------
+match /bilsem_categories/{id} {
+  allow read: if bHasProfile();
+  allow write: if bIsAdmin();
+}
+
+// ---------- bilsem_questions ----------
+// Doğru cevap burada TUTULMAZ (bkz. bilsem_questionKeys).
+match /bilsem_questions/{id} {
+  allow read: if bHasProfile();
+  allow create, delete: if bIsAdmin();
+  allow update: if bIsAdmin()
+    // Sıradan kullanıcı yalnızca sayaçları artırabilir.
+    || (bHasProfile()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['wrongCount', 'solveCount']));
+}
+
+// ---------- bilsem_questionKeys ----------
+// Doğru cevap + açıklama. İstemci okuyamaz; sunucu (firebase-admin) okur
+// ve /api/check ile cevabı kontrol eder. Admin paneli yazar/okur.
+match /bilsem_questionKeys/{id} {
+  allow read, write: if bIsAdmin();
+}
+
+// ---------- bilsem_exams ----------
+match /bilsem_exams/{id} {
+  allow read: if bHasProfile() && (resource.data.published == true || bIsAdmin());
+  allow write: if bIsAdmin();
+}
+
+// ---------- bilsem_attempts ----------
+match /bilsem_attempts/{id} {
+  allow read: if bHasProfile() && (resource.data.uid == request.auth.uid || bIsAdmin());
+  allow create: if bHasProfile() && request.resource.data.uid == request.auth.uid;
+  allow update: if bHasProfile()
+    && resource.data.uid == request.auth.uid
+    && request.resource.data.uid == resource.data.uid;
+  allow delete: if bIsAdmin();
+}
+
+// ---------- bilsem_favorites (docId: {uid}_{qid}) ----------
+match /bilsem_favorites/{id} {
+  allow read: if bHasProfile() && (resource.data.uid == request.auth.uid || bIsAdmin());
+  allow create: if bHasProfile()
+    && request.resource.data.uid == request.auth.uid
+    && id == request.auth.uid + '_' + request.resource.data.qid;
+  allow delete: if bHasProfile() && resource.data.uid == request.auth.uid;
+}
+
+// -------------------------------- BİTİŞ -------------------------------------
