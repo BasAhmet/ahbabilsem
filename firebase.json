@@ -1,0 +1,9 @@
+{
+  "firestore": [
+    {
+      "database": "bilsem",
+      "rules": "bilsem.rules",
+      "indexes": "bilsem.indexes.json"
+    }
+  ]
+}

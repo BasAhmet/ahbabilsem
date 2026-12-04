@@ -1,0 +1,117 @@
+rules_version = '2';
+
+// DİKKAT: Bu dosya yalnızca "bilsem" adlı Firestore veritabanına deploy edilir.
+// Komut: firebase deploy --only firestore:bilsem
+// "(default)" veritabanının kuralları bu dosyadan etkilenmez.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function profilePath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+
+    // Giriş yapmış VE bu veritabanında profili olan kullanıcı
+    function hasProfile() {
+      return signedIn() && exists(profilePath());
+    }
+
+    function isAdmin() {
+      return hasProfile() && get(profilePath()).data.role == 'admin';
+    }
+
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    // ---------- users ----------
+    match /users/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+
+      // Kendi profilini oluştururken rol zorunlu olarak "user" olur.
+      allow create: if isOwner(uid)
+        && request.resource.data.role == 'user'
+        && request.resource.data.keys().hasOnly(
+             ['parentEmail', 'studentName', 'grade', 'role', 'createdAt'])
+        && request.resource.data.studentName is string
+        && request.resource.data.studentName.size() > 0
+        && request.resource.data.studentName.size() <= 60
+        && request.resource.data.grade is int
+        && request.resource.data.grade >= 1
+        && request.resource.data.grade <= 12;
+
+      // Kullanıcı role alanını değiştiremez. Admin herkesin profilini güncelleyebilir.
+      allow update: if (isOwner(uid)
+          && request.resource.data.role == resource.data.role
+          && request.resource.data.createdAt == resource.data.createdAt)
+        || isAdmin();
+
+      allow delete: if isAdmin();
+    }
+
+    // ---------- userStats (özet istatistik) ----------
+    match /userStats/{uid} {
+      allow read: if (isOwner(uid) && hasProfile()) || isAdmin();
+      allow create, update: if isOwner(uid) && hasProfile();
+      allow delete: if isAdmin();
+    }
+
+    // ---------- categories ----------
+    match /categories/{id} {
+      allow read: if hasProfile();
+      allow write: if isAdmin();
+    }
+
+    // ---------- questions ----------
+    // Doğru cevap burada TUTULMAZ (bkz. questionKeys).
+    match /questions/{id} {
+      allow read: if hasProfile();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin()
+        // Sıradan kullanıcı yalnızca sayaçları artırabilir.
+        || (hasProfile()
+            && request.resource.data.diff(resource.data).affectedKeys()
+                 .hasOnly(['wrongCount', 'solveCount']));
+    }
+
+    // ---------- questionKeys ----------
+    // Doğru cevap + açıklama. İstemci okuyamaz; sunucu (firebase-admin) okur
+    // ve /api/check ile cevabı kontrol eder. Admin paneli yazar/okur.
+    match /questionKeys/{id} {
+      allow read, write: if isAdmin();
+    }
+
+    // ---------- exams ----------
+    match /exams/{id} {
+      allow read: if hasProfile() && (resource.data.published == true || isAdmin());
+      allow write: if isAdmin();
+    }
+
+    // ---------- attempts ----------
+    match /attempts/{id} {
+      allow read: if hasProfile() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if hasProfile() && request.resource.data.uid == request.auth.uid;
+      allow update: if hasProfile()
+        && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == resource.data.uid;
+      allow delete: if isAdmin();
+    }
+
+    // ---------- favorites (docId: {uid}_{qid}) ----------
+    match /favorites/{id} {
+      allow read: if hasProfile() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if hasProfile()
+        && request.resource.data.uid == request.auth.uid
+        && id == request.auth.uid + '_' + request.resource.data.qid;
+      allow delete: if hasProfile() && resource.data.uid == request.auth.uid;
+    }
+
+    // Diğer her şey kapalı.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
