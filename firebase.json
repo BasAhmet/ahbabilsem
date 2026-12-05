@@ -1,3 +1,0 @@
-{
-  "_uyari": "Bu proje (default) Firestore veritabanını diger uygulamayla paylasir. Kurallar CLI ile DEPLOY EDILMEZ; bilsem.rules.snippet icerigini Console'da mevcut kurallara ekle (bkz. README)."
-}
